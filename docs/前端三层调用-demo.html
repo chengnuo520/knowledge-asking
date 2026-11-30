@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>前端三层调用 · 可运行 demo</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #f5f7fa; color: #1d2129; padding: 28px 20px 40px;
+    display: flex; flex-direction: column; align-items: center; gap: 18px;
+  }
+  .wrap { width: 100%; max-width: 760px; }
+  h1 { font-size: 20px; font-weight: 600; margin-bottom: 8px; }
+  .sub { font-size: 13px; color: #86909c; line-height: 1.8; }
+  .sub code { background: #fff; border: 1px solid #e5e6eb; border-radius: 4px; padding: 1px 5px; font-size: 12px; }
+
+  .bar { display: flex; gap: 10px; margin: 18px 0 12px; flex-wrap: wrap; align-items: center; }
+  button {
+    font-family: inherit; font-size: 14px; padding: 10px 18px; border-radius: 8px;
+    border: 1px solid transparent; cursor: pointer; transition: 0.15s;
+  }
+  #run { background: #4f46e5; color: #fff; }
+  #run:hover { background: #4338ca; }
+  #run:disabled { background: #c9cdd4; cursor: not-allowed; }
+  #probe { background: #fff; border-color: #dcdfe6; color: #4e5969; }
+  #probe:hover { border-color: #86909c; }
+  #clear { background: transparent; border-color: #e5e6eb; color: #86909c; }
+  .hint { font-size: 12px; color: #86909c; margin-left: auto; }
+
+  .logbox {
+    background: #fff; border: 1px solid #e5e6eb; border-radius: 12px;
+    padding: 10px 0; height: 420px; overflow-y: auto;
+    box-shadow: 0 2px 12px rgba(29,33,41,0.04);
+  }
+  .row {
+    display: flex; align-items: baseline; gap: 10px;
+    padding: 5px 16px; font-size: 13px; line-height: 1.6;
+    border-left: 3px solid transparent;
+  }
+  .row .n { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #c9cdd4; min-width: 18px; }
+  .row .tag {
+    flex-shrink: 0; font-size: 11px; padding: 1px 7px; border-radius: 4px; font-weight: 500;
+  }
+  .row .msg { color: #4e5969; }
+  .row.in .msg { color: #1d2129; }
+  .row.out .msg { color: #0f6e56; }
+  .row.wait .msg { color: #854f0b; font-weight: 500; }
+  .row.user .msg { color: #a32d2d; }
+
+  .tag.view  { background: #e6f1fb; color: #0c447c; }
+  .tag.store { background: #faeeda; color: #633806; }
+  .tag.api   { background: #e1f5ee; color: #0f6e56; }
+  .tag.net   { background: #f1efe8; color: #444441; }
+  .tag.you   { background: #fcebeb; color: #a32d2d; }
+
+  .row.wait { background: #fffbf2; }
+  .row.out  { background: #fafcfa; }
+
+  .legend { display: flex; gap: 16px; margin-top: 12px; font-size: 12px; color: #86909c; flex-wrap: wrap; }
+  .legend span::before { content: "■ "; }
+  .legend .v::before { color: #85b7eb; }
+  .legend .s::before { color: #ef9f27; }
+  .legend .a::before { color: #5dcaa5; }
+  .legend .o::before { color: #0f6e56; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>前端三层调用 —— 看着它跑一遍</h1>
+  <p class="sub">
+    这个页面<b>不连后端</b>，用 <code>setTimeout</code> 假装网络要 1.2 秒。
+    点「开始登录」，注意两件事：<b>日志一路缩进往里进</b>（组件 → store → api），
+    然后<b>再一层层往外返回</b>（顺序是反的）。
+  </p>
+
+  <div class="bar">
+    <button id="run">开始登录</button>
+    <button id="probe">等待中随便点我</button>
+    <button id="clear">清空</button>
+    <span class="hint">点「随便点我」不会等 —— 说明 JS 没卡死，只是那个函数暂停了</span>
+  </div>
+
+  <div class="logbox" id="log"></div>
+
+  <div class="legend">
+    <span class="v">View 组件</span>
+    <span class="s">Store</span>
+    <span class="a">Api</span>
+    <span class="o">返回</span>
+  </div>
+</div>
+
+<script>
+const logEl = document.getElementById('log')
+const runBtn = document.getElementById('run')
+let seq = 0
+let busy = false
+
+const LABEL = { view: 'View', store: 'Store', api: 'Api', net: '网络', you: '你' }
+
+function log(depth, layer, msg, kind = 'in') {
+  seq++
+  const row = document.createElement('div')
+  row.className = 'row ' + kind
+  row.style.paddingLeft = (16 + depth * 22) + 'px'
+  row.innerHTML =
+    '<span class="n">' + String(seq).padStart(2, '0') + '</span>' +
+    '<span class="tag ' + layer + '">' + (LABEL[layer] || layer) + '</span>' +
+    '<span class="msg">' + msg + '</span>'
+  logEl.appendChild(row)
+  logEl.scrollTop = logEl.scrollHeight
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/* ========== 第 3 层：api/auth.ts ========== */
+async function login(username, password) {
+  log(2, 'api', '进入 login()，把参数拼成一个对象', 'in')
+  log(2, 'api', 'http.post("/auth/login", {username, password}) —— 发出请求', 'in')
+  log(2, 'api', 'await 挂起：这个函数暂停在这里，控制权交还给浏览器', 'wait')
+
+  await sleep(1200)   // 假装网络
+
+  log(3, 'net', '响应回来了：200 + {code:"200", data:{token, userInfo}}', 'out')
+  log(2, 'api', 'res.data.data → return { token, userInfo }', 'out')
+  return { token: 'fake-token-abc123', userInfo: { displayName: '系统管理员', userType: 2 } }
+}
+
+/* ========== 第 2 层：stores/auth.ts ========== */
+async function signIn(username, password) {
+  log(1, 'store', '进入 signIn()，this.loading = true（按钮开始转圈）', 'in')
+  log(1, 'store', '调用 login(...) —— 往里再走一层', 'in')
+
+  const result = await login(username, password)
+
+  log(1, 'store', '把 result.token 写进本地存储', 'out')
+  log(1, 'store', 'this.userInfo = result.userInfo', 'out')
+  log(1, 'store', 'return userInfo —— 交还给上层', 'out')
+  return result.userInfo
+}
+
+/* ========== 第 1 层：LoginView.vue ========== */
+async function submit() {
+  log(0, 'view', '点击登录，表单校验通过', 'in')
+  log(0, 'view', '调用 auth.signIn(4 个字符串) —— 往里走一层', 'in')
+
+  const userInfo = await signIn('admin', 'admin123')
+
+  log(0, 'view', '拿到 userInfo.displayName = "' + userInfo.displayName + '"', 'out')
+  log(0, 'view', 'router.replace("/admin/knowledge") —— 结束', 'out')
+}
+
+runBtn.addEventListener('click', async () => {
+  if (busy) return
+  busy = true
+  runBtn.disabled = true
+  logEl.innerHTML = ''
+  seq = 0
+  await submit()
+  busy = false
+  runBtn.disabled = false
+})
+
+document.getElementById('probe').addEventListener('click', () => {
+  log(0, 'you', '你点了这个按钮 —— 此时那个 await 还挂着，但页面完全正常', 'user')
+})
+
+document.getElementById('clear').addEventListener('click', () => {
+  logEl.innerHTML = ''
+  seq = 0
+})
+</script>
+</body>
+</html>
